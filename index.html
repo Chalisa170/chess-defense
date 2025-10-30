@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Chess Defense: First Hope</title>
+<style>
+body {
+  margin: 0;
+  background: radial-gradient(circle at center, #e0e0e0 20%, #bbb 90%);
+  color: #222;
+  font-family: 'Segoe UI', sans-serif;
+  text-align: center;
+  user-select: none;
+}
+canvas {
+  background: linear-gradient(to top, #f0f0f0, #d9d9d9);
+  display: block;
+  margin: 0 auto;
+  border: 3px solid #888;
+  box-shadow: 0 0 40px #00000022 inset;
+}
+button {
+  margin: 8px;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(45deg,#777,#999);
+  color: #fff;
+  font-weight: bold;
+  cursor: pointer;
+  transition: 0.3s;
+}
+button:hover {
+  transform: scale(1.05);
+  background: linear-gradient(45deg,#999,#ccc);
+}
+#controls, #gameUI { margin-top: 10px; }
+
+#menuScreen {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  background: radial-gradient(circle at center, #ccc 30%, #999 100%);
+  color: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+#menuScreen h1 {
+  font-size: 60px;
+  color: #333;
+  text-shadow: 0 0 10px #fff;
+  margin-bottom: 40px;
+}
+</style>
+</head>
+<body>
+<div id = "menuScreen">
+  <h1>Chess Defense: First Hope</h1>
+  <button onclick = "showDifficulty()">Start Game</button>
+</div>
+
+<div id="difficultyScreen" style="display:none;flex-direction:column;align-items:center;justify-content:center;position:absolute;width:100%;height:100%;background:rgba(240,240,240,0.95);">
+  <h2>Select Difficulty</h2>
+  <button onclick = "startGame('normal')">Normal</button>
+  <button onclick = "startGame('hard')">Hard</button>
+  <button onclick = "startGame('Hell on Earth')">Hell on Earth</button>
+  <br><button onclick = "backToMenu()">Go Back</button>
+</div>
+
+<div id = "gameContainer" style="display:none;">
+  <h2>Battle of the Kings</h2>
+  <canvas id = "gameCanvas" width = "900" height = "400"></canvas>
+  <div id = "controls">
+    <span id="moneyText">Money: 0</span><br>
+    <button onclick = "spawnUnit(0)">Pawn (5)</button>
+    <button onclick = "spawnUnit(1)">Knight (8)</button>
+    <button onclick = "spawnUnit(2)">Bishop (12)</button>
+    <button onclick = "spawnUnit(3)">Rook (18)</button>
+    <button onclick = "spawnQueen()">Queen (Cooldown)</button>
+    <button onclick = "backToMenu()">Main Menu</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let playerUnits = [],enemyUnits = [],aoeEffects = [];
+let money = 20,gameOver = false,godSummoned = false,queenUsed = false,queenCooldown = false;
+let difficulty = "normal";
+let enemyQueenCooldown = 0;
+let enemyGodCooldown = 0;
+
+// ฐาน
+let enemyBase = {x:0,y:canvas.height-150,width:60,height:120,hp:150};
+let playerBase = {x:canvas.width-60,y:canvas.height-150,width:60,height:120,hp:150};
+
+// โหลดภาพหมากรุก
+const images = {};
+function loadImages(callback) {
+  const allImages = [
+  "pawn_white.png","knight_white.png","bishop_white.png","rook_white.png","queen_white.png",
+  "pawn_red.png","knight_red.png","bishop_red.png","rook_red.png","queen_red.png",
+  "king_black.png"
+  ];
+  let loaded = 0;
+  allImages.forEach(name => {
+    const img = new Image();
+    img.src = "images/" + name;
+    img.onload = () => {
+      loaded++;
+      if (loaded === allImages.length) callback();
+    };
+    images[name] = img;
+  });
+}
+
+// ยูนิตผู้เล่น
+const unitTypes = [
+  { name: "Pawn", image: "pawn_white.png", color:"#FFFFFF", speed: 1.2, size: 28, cost: 5, damage: 5, hp: 20, attackRate: 30, range: 30, aoe: 0 },
+  { name: "Knight", image: "knight_white.png", color:"#777", speed: 2, size: 30, cost: 8, damage: 4, hp: 25, attackRate: 35, range: 35, aoe: 0 },
+  { name: "Bishop", image: "bishop_white.png", color:"#6495ED", speed: 1.3, size: 28, cost: 12, damage: 5, hp: 18, attackRate: 40, range: 100, aoe: 0 },
+  { name: "Rook", image: "rook_white.png", color:"#222", speed: 0.9, size: 34, cost: 18, damage: 15, hp: 40, attackRate: 60, range: 50, aoe: 0 },
+  { name: "Queen", image: "queen_white.png", color:"#b300b3", speed: 1.4, size: 38, cost: 0, damage: 20, hp: 60, attackRate: 50, range: 60, aoe: 20 }
+];
+
+// ยูนิตศัตรู
+const enemyTypes = [
+  { name: "Pawn", image: "pawn_red.png", color:"#666", speed: 1.1, size: 28 ,damage: 3, hp: 20, reward: 5, attackRate: 30, aoe: 0 },
+  { name: "Knight", image: "knight_red.png", color:"#888", speed: 1.6, size: 30, damage: 4, hp: 25, reward: 6, attackRate: 35, aoe:0 },
+  { name: "Bishop", image: "bishop_red.png", color:"#aaa", speed: 1.2, size: 28, damage: 3, hp: 18, reward: 8, attackRate: 40, range: 80, aoe: 0 },
+  { name: "Rook", image: "rook_red.png", color:"#000000", speed: 0.8, size: 34, damage: 10, hp: 40, reward: 12, attackRate: 50, aoe: 0 },
+  { name: "Queen", image: "queen_red.png", color:"#FFD700", speed: 1.3, size: 38, damage: 20, hp: 60, reward: 50, attackRate: 50, range: 60, aoe: 20 },
+  { name:"King", image: "king_black.png", color:"#FFD700", speed: 1.2, size: 50, damage: 30, hp: 120, reward: 100, attackRate: 50, aoe: 60, aura: true}
+];
+
+function showDifficulty(){document.getElementById("menuScreen").style.display = "none"; document.getElementById("difficultyScreen").style.display = "flex";}
+function backToMenu(){location.reload();}
+
+// เริ่มเกม
+function startGame(level){
+  difficulty = level;
+  loadImages()
+  document.getElementById("difficultyScreen").style.display = "none";
+  document.getElementById("gameContainer").style.display = "block";
+  
+  resetGame();
+  gameLoop();
+}
+
+// รีเกม
+function resetGame(){
+  playerUnits = []; enemyUnits = []; aoeEffects = [];
+  money = 10; gameOver = false; godSummoned = false;
+  queenUsed = false; queenCooldown = false;
+  enemyBase.hp = 150; playerBase.hp = 150;
+  updateMoneyUI();
+}
+
+function spawnUnit(i){
+  const t = unitTypes[i];
+  if(money >= t.cost){money -= t.cost;updateMoneyUI(); playerUnits.push({...t, x:canvas.width-80, y:canvas.height-60, attackCooldown:2});}
+}
+
+function spawnQueen(){
+  if(queenUsed || queenCooldown)return;
+  playerUnits.push({...unitTypes[4], x:canvas.width-80, y:canvas.height-70, attackCooldown:0});
+  queenUsed = true;queenCooldown = true;
+  setTimeout(() => {queenCooldown = false; queenUsed = false;}, 120000); // 2 นาที
+}
+
+function updateMoneyUI(){document.getElementById("moneyText").innerText = "Money: " +money;}
+setInterval(() => {if(!gameOver){money++;updateMoneyUI();}},500);
+
+function isColliding(a,b){return!(a.x+a.size<b.x||a.x>b.x+b.size);}
+function isInRange(a,b){return Math.abs(a.x-b.x)<(a.range||30);}
+function attackAOE(attacker,targets){aoeEffects.push({x:attacker.x,y:attacker.y,radius:attacker.aoe,alpha:0.5,color:"#b300b3"});targets.forEach(t=>{if(Math.abs(t.x-attacker.x)<attacker.aoe)t.hp-=attacker.damage;});}
+function drawEffects(list){for(let i=list.length-1;i>=0;i--){const e=list[i];ctx.beginPath();ctx.arc(e.x,e.y,e.radius,0,Math.PI*2);ctx.strokeStyle=`rgba(179,0,179,${e.alpha})`;ctx.stroke();e.alpha-=0.02;if(e.alpha<=0)list.splice(i,1);}}
+
+// Enemy spawn
+setInterval(() => {
+  if(gameOver)return;
+  let pool = enemyTypes.slice(0,4);
+  if(difficulty === "Hell on Earth" && !godSummoned){
+    godSummoned = true;
+    enemyUnits.push({...enemyTypes[5], x: 100, y: canvas.height-70, attackCooldown: 0});
+  } else if(difficulty === "Hell on Earth"){
+    pool.push(enemyTypes[4]); // Queen becomes King already spawned
+  } else if(!enemyUnits.some(e=>e.name === "Queen")){
+    pool.push(enemyTypes[4]);
+  }
+  const t = pool[Math.floor(Math.random()*pool.length)];
+  enemyUnits.push({...t, x: 80, y: canvas.height-60, attackCooldown: 0});
+},3000);
+
+function gameLoop(){
+  if(gameOver)return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = "#ccc";ctx.fillRect(0, canvas.height-30, canvas.width, 30);
+  ctx.fillStyle = "#999";ctx.fillRect(enemyBase.x, enemyBase.y, enemyBase.width, enemyBase.height);
+  ctx.fillStyle = "#333";ctx.fillRect(playerBase.x, playerBase.y, playerBase.width, playerBase.height);
+
+  ctx.fillStyle = "#999";ctx.fillRect(enemyBase.x, enemyBase.y-20, enemyBase.hp, 10);
+  ctx.fillStyle = "#333";ctx.fillRect(playerBase.x-40, playerBase.y-20, playerBase.hp, 10);
+
+  // วาดยูนิตของผู้เล่น
+  playerUnits.forEach(u => {
+    if(u.attackCooldown > 0)u.attackCooldown--;
+    const target = enemyUnits.find(e => isColliding(u, e)||isInRange(u, e));
+    if(target){if(u.attackCooldown <= 0){if(u.aoe>0)attackAOE(u, enemyUnits);else target.hp-=u.damage;u.attackCooldown=u.attackRate;}}
+    else if (u.x > enemyBase.x + enemyBase.width) {
+  u.x -= u.speed;
+}
+if (u.x <= enemyBase.x + enemyBase.width && u.attackCooldown <= 0) {
+  enemyBase.hp -= u.damage;
+  u.attackCooldown = u.attackRate;
+}
+if (images[u.image] && images[u.image].complete) {
+    ctx.drawImage(images[u.image], u.x, u.y-u.size, u.size, u.size);
+  } else {
+    ctx.fillStyle = u.color;
+    ctx.fillRect(u.x, u.y, u.size, u.size);
+  }
+});
+
+  // วาดยูนิตศัตรู
+  enemyUnits.forEach(e => {
+    if(e.attackCooldown > 0)e.attackCooldown--;
+    const target = playerUnits.find(u => isColliding(e,u));
+    if(target){if(e.attackCooldown <= 0){if(e.aoe > 0)attackAOE(e,playerUnits); else target.hp -= e.damage; e.attackCooldown = e.attackRate;}}
+    else if(e.x + e.size<playerBase.x)e.x +=  e.speed;
+    if(e.x + e.size >= playerBase.x && e.attackCooldown <= 0){playerBase.hp -= e.damage; e.attackCooldown = e.attackRate;}
+    
+    if (images[e.image] && images[e.image].complete) {
+    ctx.drawImage(images[e.image], e.x, e.y-e.size, e.size, e.size);
+  } else {
+    ctx.fillStyle = e.color;
+    ctx.fillRect(e.x, e.y, e.size, e.size);
+  }
+    if(e.aura){
+    ctx.beginPath();
+    ctx.arc(e.x+e.size/2, e.y+e.size/2, e.size*1.5, 0, Math.PI*2);
+    ctx.strokeStyle = "rgba(255,100,0,0.5)";
+    ctx.stroke();
+  }
+});
+
+  enemyUnits = enemyUnits.filter(e => {if(e.hp <= 0){money += e.reward;updateMoneyUI();
+    return false;}
+    return true;});
+  playerUnits = playerUnits.filter(p => p.hp > 0);
+  drawEffects(aoeEffects);
+
+  if(enemyBase.hp <= 0)endGame("VICTORY","#333");
+  if(playerBase.hp <= 0)endGame("DEFEATED","#b30000");
+  requestAnimationFrame(gameLoop);
+}
+
+// ลดคูลดาวน์ลงเรื่อย ๆ ทุกวินาที
+setInterval(() => {
+  if (enemyQueenCooldown > 0) enemyQueenCooldown--;
+  if (enemyGodCooldown > -1) enemyGodCooldown--;
+}, 120000);
+
+
+// ===== ระบบสุ่มเกิดศัตรู =====
+setInterval(() => {
+  if (gameOver) return;
+
+  // กลุ่มศัตรูพื้นฐาน
+  let pool = enemyTypes.slice(0, 4);
+
+  // ---- โหมด Hell on Earth ----
+  if (difficulty === "Hell on Earth") {
+    // ถ้าไม่มี King แล้ว cooldown หมด → สร้าง King
+    if (enemyGodCooldown <= 0 && !enemyUnits.some(e => e.name === "King")) {
+      enemyUnits.push({ ...enemyTypes[5], x: 100, y: canvas.height - 70, attackCooldown: 0 });
+      enemyGodCooldown = 120; // คูลดาวน์ 2 นาที (120 วินาที)
+    }
+  }
+  // ---- โหมดอื่น ๆ ----
+  else {
+    // ถ้าไม่มี Queen แล้ว cooldown หมด → สร้าง Queen
+    if (enemyQueenCooldown <= 0 && !enemyUnits.some(e => e.name === "Queen")) {
+      enemyUnits.push({ ...enemyTypes[4], x: 80, y: canvas.height - 60, attackCooldown: 0 });
+      enemyQueenCooldown = 60; // คูลดาวน์ 1 นาที
+    }
+  }
+
+  // เพิ่มศัตรูปกติทั่วไป
+  const t = pool[Math.floor(Math.random() * pool.length)];
+  enemyUnits.push({ ...t, x: 80, y: canvas.height - 60, attackCooldown: 0 });
+
+}, 4500);
+
+function endGame(text, color) {
+  gameOver = true;
+  ctx.fillStyle = color;
+  ctx.font = "50px Arial";
+  ctx.fillText(text, canvas.width / 2 - 150, canvas.height / 2);
+}
+</script>
+</body>
+</html>
